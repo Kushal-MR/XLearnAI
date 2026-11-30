@@ -1,0 +1,82 @@
+XLearnAI model evaluation
+Evaluated on 30 November 2026
+
+Evaluation method
+The current saved models were evaluated with their existing holdout splits and unchanged decision thresholds. The classifier uses 365 training groups, 78 validation groups and 78 test groups, approximately 70/15/15. Each group contributes one representative to these statistics. Copies and identified rotations share a group. Zero manifest groups span multiple splits.
+
+The classifier test set contains 62 fractured and 16 normal images. Original dataset folder names can differ from the assignments in grouped_images.csv. A file inside dataset/test may belong to a training group in the rebuilt manifest.
+
+Original-view classifier, fracture score threshold 50%
+Accuracy                         91.0%
+Balanced accuracy                87.4%
+Fracture sensitivity             93.5%
+Normal specificity               81.2%
+Fracture precision               95.1%
+F1                               94.3%
+ROC AUC                          0.9526
+Majority-class accuracy baseline 79.5%
+
+Confusion matrix
+Actual fractured, predicted fractured  58
+Actual fractured, predicted normal      4
+Actual normal, predicted fractured      3
+Actual normal, predicted normal        13
+
+Approximate 95% Wilson confidence intervals
+Accuracy      82.6%–95.6%
+Sensitivity   84.5%–97.5%
+Specificity   57.0%–93.4%
+
+Current app decisions across six views
+The app evaluates the original, rotations of -20 and +20 degrees, and a horizontal reflection of each. If scores fall on both sides of 50%, the result is inconclusive. Grad-CAM explains the original view.
+
+                       Suspected fracture   Inconclusive   No fracture detected
+Actual fractured               57                  1                 4
+Actual normal                   2                  4                10
+
+Decided images                   73/78 (93.6%)
+Accuracy among decided images    67/73 (91.8%)
+Inconclusive images              5/78 (6.4%)
+Missed fractures                 4/62 (6.5%)
+
+Accuracy among decided images excludes inconclusive results. The original-view accuracy and the six-view decision accuracy have different denominators.
+
+Experimental localization
+The independent segmentation model was trained on FracAtlas v1 expert polygons. Training used 1,003 scans (515 positive and 488 negative). Validation used 614 scans (124 positive and 490 negative). Test used 581 scans (62 positive and 519 negative). Unreadable scans and annotation/label conflicts were excluded. Training negatives were sampled. Numeric scan IDs were split in blocks of 12, and duplicate model inputs were removed. The validation-selected mask threshold was 0.5546808511, encoded as a decision margin in the saved checkpoint.
+
+Positive images receiving an overlay       30/62 (48.4%)
+Positive images with any annotated overlap  26/62 (41.9%)
+Positive images without annotated overlap   36/62 (58.1%)
+False highlights on normal images           66/519 (12.7%)
+Mean Dice across positive images            0.2016
+Overlap-rate approximate 95% interval        30.5%–54.3%
+False-highlight approximate 95% interval     10.1%–15.9%
+
+Dice was evaluated on the 56 x 56 output grid with connected components smaller than three cells removed. Any overlap can represent only a small portion of the fracture. It does not require accurate coverage of the full fracture.
+
+Limitations
+These test sets have been inspected during development. They provide internal development estimates. A new external test set is required to measure performance independently of this development history.
+Patient-level independence is unverified in both datasets. Filename blocks and image similarity cannot establish patient independence.
+The classifier has only 16 normal test groups. Its specificity estimate has substantial uncertainty.
+Wilson intervals assume independent examples. Residual relationships between scans can make them optimistic.
+The classifier and localization model operate independently and can disagree.
+The locator missed annotated regions in more than half the positive test scans and remains experimental.
+The original-view fracture score is a model score whose probability calibration has not been established.
+
+Reproduction
+From the repository directory with requirements.txt installed, run
+    python evaluate_holdout.py
+Place the original FracAtlas v1 archive at ../FracAtlas-v1.zip first.
+The resulting evaluation_results/metrics.json contains machine-readable metrics and model hashes.
+evaluation_results/classifier_predictions.csv lists the classifier score, view range and decision for each test representative.
+
+FractureAtlas source
+Abedeen et al., FracAtlas, Scientific Data 10, 490 (2023).
+https://doi.org/10.1038/s41597-023-02432-4
+https://doi.org/10.6084/m9.figshare.22363012.v1
+
+Evaluated checkpoint SHA-256 hashes
+fracture_grouped.keras
+dd952dc60086544ee922a95d5689497123826a8bba6dd71d976534111f2d5c52
+fracture_locator.keras
+fb6e3eab5cee604616cc3971f06635057ee0f37399ce1e6706dbe2df80b97bfc

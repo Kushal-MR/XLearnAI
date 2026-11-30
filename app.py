@@ -1,12 +1,15 @@
 import streamlit as st
 from tensorflow.keras.models import load_model
-import numpy as np
+import hashlib
+from pathlib import Path
 from PIL import Image
 import random
 import os
 import time
 
-from gradcam import explain, overlay_heatmap, fracture_probability
+from gradcam import assess_views, overlay_heatmap, fracture_probability
+from localization import WEIGHTS as locator_path, locate
+from xray_images import pixels
 from feedback import log_event, feedback_form, admin_panel
 
 # =========================================
@@ -24,11 +27,12 @@ st.set_page_config(
 # =========================================
 
 @st.cache_resource
-def load_fracture_model():
-    return load_model("fracture_model.h5")
+def load_fracture_model(path, modified_ns):
+    return load_model(path, compile=False)
 
 # Model is active
-model = load_fracture_model()
+checkpoint = Path(__file__).with_name("fracture_grouped.keras")
+model = load_fracture_model(checkpoint, checkpoint.stat().st_mtime_ns)
 
 # =========================================
 # DIFFICULTY SETTINGS
@@ -400,8 +404,8 @@ if st.session_state.page == "home":
         </div>
         <div class="feature-card">
             <div class="feature-icon"></div>
-            <div class="feature-title">High Precision</div>
-            <div class="feature-text">Trained on thousands of diverse radiographs to ensure robust and reliable abnormality detection.</div>
+            <div class="feature-title">Fracture Classification</div>
+            <div class="feature-text">Compare the model’s fracture score with the regions highlighted on the X-ray.</div>
         </div>
         <div class="feature-card">
             <div class="feature-icon"></div>
@@ -453,43 +457,61 @@ elif st.session_state.page == "doubt_solver":
 
         # One forward/backward pass gives both the prediction and the heat map.
         # Cached per upload so the slider/toggle don't re-run the model.
-        upload_key = (uploaded_file.name, uploaded_file.size)
+        upload_key = ("six-views", checkpoint.stat().st_mtime_ns, hashlib.sha256(uploaded_file.getbuffer()).digest())
         if st.session_state.get("ds_key") != upload_key:
-            prob, cam = explain(model, img)
+            prob, cam, result, score_range = assess_views(model, img)
+            st.session_state.ds_result = result
+            st.session_state.ds_range = score_range
             st.session_state.ds_key  = upload_key
             st.session_state.ds_prob = prob
             st.session_state.ds_cam  = cam
             log_event(
                 "upload_prediction",
                 p_fracture=round(fracture_probability(prob), 3),
-                label="normal" if prob > 0.5 else "abnormal",
+                label=result,
             )
         prob = st.session_state.ds_prob
         cam  = st.session_state.ds_cam
 
-        show_heat = st.toggle("Show AI attention heatmap", value=True)
-
-        if show_heat:
+        view = st.radio("Overlay", ["Original", "Suspected fracture (experimental)", "Classifier Grad-CAM"], horizontal=True)
+        if view == "Original":
+            st.image(img, caption="Original upload", use_container_width=True)
+        elif view == "Classifier Grad-CAM":
             strength = st.slider("Heatmap intensity", 0.3, 1.0, 0.8, 0.05)
-            heat_img = overlay_heatmap(img, cam, strength)
             c1, c2 = st.columns(2)
             c1.image(img, caption="Original", use_container_width=True)
-            c2.image(heat_img, caption="Regions that influenced the AI", use_container_width=True)
+            c2.image(overlay_heatmap(img, cam, strength), caption="Regions contributing to the classifier score", use_container_width=True)
+        elif locator_path.exists():
+            locator_version = locator_path.stat().st_mtime_ns
+            locator = load_fracture_model(locator_path, locator_version)
+            loc_key = (upload_key, locator_version)
+            if st.session_state.get("loc_key") != loc_key:
+                st.session_state.loc_overlay = locate(locator, img)
+                st.session_state.loc_key = loc_key
+            overlay = st.session_state.loc_overlay
+            if overlay is None:
+                st.image(img, caption="Original", use_container_width=True)
+                st.info("No region met the localization threshold. A fracture can still be present.")
+            else:
+                c1, c2 = st.columns(2)
+                c1.image(img, caption="Original", use_container_width=True)
+                c2.image(overlay, caption="Predicted fracture region", use_container_width=True)
+            st.caption("An independent model trained on expert fracture outlines generates this overlay. It can miss breaks or mark healthy areas.")
         else:
-            st.image(img, use_container_width=True)
+            st.image(img, caption="Original", use_container_width=True)
+            st.info("The localization checkpoint is unavailable.")
 
         st.markdown("---")
 
-        confidence = max(prob, 1.0 - prob)
-        if prob > 0.5:
-            st.markdown("<h3 style='color:#c49d6c;'>Result: Normal Structure</h3>", unsafe_allow_html=True)
+        st.subheader(st.session_state.ds_result)
+        low, high = st.session_state.ds_range
+        st.write(f"Original fracture score {fracture_probability(prob):.1%} · Range across six views {low:.1%}–{high:.1%}")
+        if view == "Classifier Grad-CAM":
+            st.caption(HEATMAP_NOTE)
         else:
-            st.markdown("<h3 style='color:#c49d6c;'>Result: Abnormality Detected</h3>", unsafe_allow_html=True)
-        st.markdown(
-            f"<div style='color:#7b7d82;'>AI confidence: {confidence:.0%}</div>",
-            unsafe_allow_html=True,
-        )
-        st.caption(HEATMAP_NOTE)
+            st.caption("Educational use only. The score comes from the whole-image classifier.")
+        if st.checkbox("Show cleaned model input"):
+            st.image(pixels(img)[:, :, 0], caption="128 × 128 grayscale image used for prediction", width=256)
 
     st.markdown("---")
     with st.expander("Share feedback"):

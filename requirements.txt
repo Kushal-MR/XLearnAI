@@ -1,4 +1,6 @@
 streamlit
-tensorflow==2.16.1
+tensorflow==2.21.0
+keras==3.14.1
 numpy
 pillow
+opencv-python-headless==4.13.0.92

@@ -1,86 +1,54 @@
+"""Train the grouped fracture classifier. Run prepare_data.py first."""
+import csv
+
+import numpy as np
 import tensorflow as tf
-from tensorflow.keras.models import Sequential
-from tensorflow.keras.layers import Conv2D, MaxPooling2D, Flatten, Dense, Dropout
-from tensorflow.keras.preprocessing.image import ImageDataGenerator
-import matplotlib.pyplot as plt
+from PIL import Image
+from tensorflow.keras import layers
 
-from PIL import ImageFile
-ImageFile.LOAD_TRUNCATED_IMAGES = True
+from prepare_data import MANIFEST, ROOT
+from xray_images import SIZE, pixels
 
-# Dataset Paths
-train_path = "dataset/train"
-validation_path = "dataset/val"
+CHECKPOINT = ROOT / "fracture_grouped.keras"
 
-# Image Processing
-train_datagen = ImageDataGenerator(
-    rescale=1./255,
-    rotation_range=10,
-    zoom_range=0.1,
-    horizontal_flip=True
-)
 
-validation_datagen = ImageDataGenerator(rescale=1./255)
+def representatives():
+    with MANIFEST.open(newline="", encoding="utf-8") as file:
+        return [r for r in csv.DictReader(file) if r["representative"] == "1" and r["split"] != "excluded"]
 
-# Load Train Data
-train_data = train_datagen.flow_from_directory(
-    train_path,
-    target_size=(128,128),
-    batch_size=32,
-    class_mode='binary'
-)
 
-# Load Validation Data
-validation_data = validation_datagen.flow_from_directory(
-    validation_path,
-    target_size=(128,128),
-    batch_size=32,
-    class_mode='binary'
-)
+def arrays(rows):
+    images = []
+    for row in rows:
+        with Image.open(ROOT / row["path"]) as image:
+            images.append(pixels(image))
+    return np.stack(images).astype("float32") / 255, np.array([r["label"] == "not_fractured" for r in rows], dtype="float32")
 
-# Build CNN Model
-model = Sequential()
 
-model.add(Conv2D(32, (3,3), activation='relu', input_shape=(128,128,3)))
-model.add(MaxPooling2D(2,2))
+def train():
+    tf.keras.utils.set_random_seed(421)
+    rows = representatives()
+    x, y = arrays([r for r in rows if r["split"] == "train"])
+    validation = arrays([r for r in rows if r["split"] == "val"])
+    network = [layers.Input((SIZE, SIZE, 1)), layers.RandomRotation(.035, fill_mode="constant"),
+               layers.RandomTranslation(.04, .04, fill_mode="constant")]
+    for width in (16, 32, 48):
+        network.extend([layers.Conv2D(width, 5 if width == 16 else 3, strides=2, padding="same", use_bias=False),
+                        layers.BatchNormalization(momentum=.85), layers.Activation("relu")])
+    network.extend([layers.Conv2D(64, 3, padding="same", activation="relu", name="cam_features"),
+                    layers.GlobalAveragePooling2D(), layers.Dropout(.2),
+                    layers.Dense(1, name="normal_logit"), layers.Activation("sigmoid")])
+    model = tf.keras.Sequential(network)
+    model.compile(optimizer=tf.keras.optimizers.Adam(.001), loss="binary_crossentropy",
+                  metrics=[tf.keras.metrics.AUC(name="auc")])
+    weights = {i: len(y)/(2*np.sum(y==i)) for i in (0,1)}
+    temp = CHECKPOINT.with_name("fracture_training.keras")
+    callbacks = [tf.keras.callbacks.ModelCheckpoint(temp, monitor="val_loss", mode="min", save_best_only=True),
+                 tf.keras.callbacks.EarlyStopping(monitor="val_loss", mode="min", patience=10)]
+    model.fit(x, y, validation_data=validation, batch_size=24, epochs=45, callbacks=callbacks,
+              class_weight=weights, verbose=2)
+    temp.replace(CHECKPOINT)
 
-model.add(Conv2D(64, (3,3), activation='relu'))
-model.add(MaxPooling2D(2,2))
 
-model.add(Conv2D(128, (3,3), activation='relu'))
-model.add(MaxPooling2D(2,2))
-
-model.add(Flatten())
-
-model.add(Dense(128, activation='relu'))
-model.add(Dropout(0.5))
-
-model.add(Dense(1, activation='sigmoid'))
-
-# Compile Model
-model.compile(
-    optimizer='adam',
-    loss='binary_crossentropy',
-    metrics=['accuracy']
-)
-
-# Train Model
-history = model.fit(
-    train_data,
-    validation_data=validation_data,
-    epochs=10
-)
-
-# Save Model
-model.save("fracture_model.h5")
-
-print("Model Trained and Saved Successfully!")
-
-# Accuracy Graph
-plt.plot(history.history['accuracy'], label='Training Accuracy')
-plt.plot(history.history['val_accuracy'], label='Validation Accuracy')
-
-plt.xlabel('Epochs')
-plt.ylabel('Accuracy')
-plt.legend()
-
-plt.show()
+if __name__ == "__main__":
+    train()

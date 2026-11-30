@@ -1,0 +1,78 @@
+{
+  "method": "Existing group-separated holdout, frozen checkpoints, thresholds unchanged",
+  "limitations": [
+    "These test results have been inspected during development.",
+    "Patient-level independence is unverified.",
+    "Grouping uses filenames and perceptual similarity and may miss related scans.",
+    "The small classifier test set has only 16 normal image groups."
+  ],
+  "classifier_split_counts": {
+    "val": 78,
+    "train": 365,
+    "test": 78
+  },
+  "groups_crossing_splits": 0,
+  "classifier_original_view": {
+    "tp": 58,
+    "fn": 4,
+    "fp": 3,
+    "tn": 13,
+    "accuracy": 0.9102564102564102,
+    "sensitivity": 0.9354838709677419,
+    "specificity": 0.8125,
+    "precision": 0.9508196721311475,
+    "f1": 0.943089430894309,
+    "balanced_accuracy": 0.873991935483871,
+    "sensitivity_95ci": [
+      0.8455,
+      0.9746
+    ],
+    "specificity_95ci": [
+      0.5699,
+      0.9341
+    ],
+    "accuracy_95ci": [
+      0.8262,
+      0.9558
+    ],
+    "roc_auc": 0.9526209677419355
+  },
+  "majority_class_baseline_accuracy": 0.7948717948717948,
+  "app_six_views": {
+    "fractured": {
+      "suspected": 57,
+      "inconclusive": 1,
+      "missed": 4
+    },
+    "normal": {
+      "false_alarm": 2,
+      "inconclusive": 4,
+      "negative": 10
+    },
+    "coverage": 0.9358974358974359,
+    "accuracy_among_decided": 0.9178082191780822,
+    "miss_rate_all_fractures": 0.06451612903225806
+  },
+  "localization": {
+    "positive": 62,
+    "negative": 519,
+    "positive_emitted": 30,
+    "any_overlap": 26,
+    "mean_positive_dice": 0.20156614548619475,
+    "negative_emitted": 66,
+    "overlap_rate": 0.41935483870967744,
+    "false_highlight_rate": 0.12716763005780346,
+    "overlap_rate_95ci": [
+      0.3048,
+      0.5433
+    ],
+    "false_highlight_rate_95ci": [
+      0.1012,
+      0.1586
+    ]
+  },
+  "checkpoint_sha256": {
+    "fracture_grouped.keras": "dd952dc60086544ee922a95d5689497123826a8bba6dd71d976534111f2d5c52",
+    "fracture_locator.keras": "fb6e3eab5cee604616cc3971f06635057ee0f37399ce1e6706dbe2df80b97bfc"
+  }
+}

@@ -1,0 +1,79 @@
+path,group,actual,fracture_score,view_min,view_max,result
+dataset/test/fractured/0005156.png,4,fractured,0.25540703535079956,0.14392882585525513,0.28159523010253906,No fracture detected by the classifier
+dataset/train/fractured/81.jpg,2209,fractured,0.9954159688204527,0.9659053683280945,0.998230516910553,Fracture suspected
+dataset/train/fractured/82.jpg,2343,fractured,0.9999181733437581,0.9998596906661987,0.9999228119850159,Fracture suspected
+dataset/train/fractured/88.jpg,3216,fractured,0.9925905782729387,0.9891803860664368,0.9965832829475403,Fracture suspected
+dataset/train/fractured/91.jpg,3780,fractured,0.9062099009752274,0.9062098860740662,0.9744933247566223,Fracture suspected
+dataset/train/fractured/93.jpg,684,fractured,0.9970250679180026,0.9457476735115051,0.9984678626060486,Fracture suspected
+dataset/train/not_fractured/18.jpg,5905,not_fractured,0.34242701530456543,0.3089292049407959,0.5087926983833313,Inconclusive — predictions differ across views
+dataset/test/not_fractured/21.jpg,6297,not_fractured,0.12197858095169067,0.10504120588302612,0.2877843976020813,No fracture detected by the classifier
+dataset/test/not_fractured/3.png,9690,not_fractured,0.17807137966156006,0.17807137966156006,0.6586224436759949,Inconclusive — predictions differ across views
+dataset/train/not_fractured/30.jpg,7992,not_fractured,0.05158144235610962,0.05158144235610962,0.19092726707458496,No fracture detected by the classifier
+dataset/train/not_fractured/42.jpg,7689,not_fractured,0.30111098289489746,0.26356643438339233,0.4643924832344055,No fracture detected by the classifier
+dataset/train/not_fractured/56.jpg,8481,not_fractured,0.2605886459350586,0.2605886459350586,0.5345125794410706,Inconclusive — predictions differ across views
+dataset/train/not_fractured/60-rotated1.jpg,8810,not_fractured,0.7102222740650177,0.6966540813446045,0.8663168549537659,Fracture suspected
+dataset/test/not_fractured/IMG0000184.jpg,461,not_fractured,0.047993242740631104,0.047993242740631104,0.134188711643219,No fracture detected by the classifier
+dataset/test/not_fractured/IMG0000210.jpg,473,not_fractured,0.06855762004852295,0.0568082332611084,0.13246870040893555,No fracture detected by the classifier
+dataset/test/not_fractured/IMG0000248.jpg,478,not_fractured,0.7852382957935333,0.6744234561920166,0.8942261338233948,Fracture suspected
+dataset/test/not_fractured/IMG0000518.jpg,484,not_fractured,0.4270588159561157,0.26553481817245483,0.4303855299949646,No fracture detected by the classifier
+dataset/test/not_fractured/IMG0003895.jpg,486,not_fractured,0.2579076290130615,0.20981895923614502,0.31767868995666504,No fracture detected by the classifier
+dataset/test/not_fractured/IMG0004371.jpg,501,not_fractured,0.039759814739227295,0.039759814739227295,0.10526931285858154,No fracture detected by the classifier
+dataset/test/not_fractured/IMG0004372.jpg,502,not_fractured,0.5708117783069611,0.470148503780365,0.7096914052963257,Inconclusive — predictions differ across views
+dataset/train/fractured/10-1055-b-002-85516_c023_f003-1.jpg,669,fractured,0.9994091729749925,0.9946305751800537,0.9994665384292603,Fracture suspected
+dataset/train/fractured/100.jpg,673,fractured,0.998822649824433,0.9971054196357727,0.9992338418960571,Fracture suspected
+dataset/train/fractured/113.jpg,690,fractured,0.9999022829215392,0.995674192905426,0.9999023079872131,Fracture suspected
+dataset/train/fractured/117.jpg,694,fractured,0.997632326791063,0.9932642579078674,0.9988318085670471,Fracture suspected
+dataset/train/fractured/120.jpg,699,fractured,0.9970144627150148,0.9929155707359314,0.9978223443031311,Fracture suspected
+dataset/train/fractured/20.jpg,706,fractured,0.9918919513002038,0.9272646903991699,0.9945831894874573,Fracture suspected
+dataset/train/fractured/142.jpg,728,fractured,0.9998870365379844,0.9997774958610535,0.9999498724937439,Fracture suspected
+dataset/train/fractured/151.jpg,739,fractured,0.9968119899276644,0.9924118518829346,0.9972644448280334,Fracture suspected
+dataset/train/fractured/17.jpg,753,fractured,0.9999739056911494,0.9998781681060791,0.9999739527702332,Fracture suspected
+dataset/train/fractured/163.jpg,754,fractured,0.9937036447227001,0.9857367277145386,0.996411919593811,Fracture suspected
+dataset/train/fractured/33.jpg,780,fractured,0.9990069961640984,0.9978424906730652,0.9990158081054688,Fracture suspected
+dataset/train/fractured/19.jpg,787,fractured,0.9995914999453817,0.9988929629325867,0.9995915293693542,Fracture suspected
+dataset/train/fractured/195.jpg,793,fractured,0.9978395805228502,0.9717839360237122,0.9993818402290344,Fracture suspected
+dataset/train/fractured/209.jpg,945,fractured,0.21082013845443726,0.1820250153541565,0.24153488874435425,No fracture detected by the classifier
+dataset/train/fractured/21.jpg,947,fractured,0.9009218290448189,0.8772231340408325,0.965190589427948,Fracture suspected
+dataset/train/fractured/217.jpg,955,fractured,0.999813172937138,0.9996457099914551,0.9998525381088257,Fracture suspected
+dataset/train/fractured/220.jpg,960,fractured,0.8658972084522247,0.8636584281921387,0.9446679949760437,Fracture suspected
+dataset/train/fractured/34.jpg,1143,fractured,0.9404648914933205,0.9404649138450623,0.9725506901741028,Fracture suspected
+dataset/train/fractured/42.jpg,1300,fractured,0.9998781824324396,0.9982161521911621,0.9999257326126099,Fracture suspected
+dataset/train/fractured/49.jpg,1308,fractured,0.9465740621089935,0.8928150534629822,0.9744485020637512,Fracture suspected
+dataset/train/fractured/57.jpg,1450,fractured,0.9999936861663627,0.9995061755180359,0.9999976754188538,Fracture suspected
+dataset/train/fractured/72.jpg,1730,fractured,0.9917586389929056,0.9825021028518677,0.9942697882652283,Fracture suspected
+dataset/train/fractured/73.jpg,1734,fractured,0.9999639732086507,0.9998180866241455,0.9999639987945557,Fracture suspected
+dataset/train/fractured/965bde10687811ecbbeb050932094b9f-Figure-1.png,4515,fractured,0.9847853314131498,0.965735673904419,0.9851334691047668,Fracture suspected
+dataset/train/fractured/98.jpg,4822,fractured,0.8502162098884583,0.7782584428787231,0.9874430894851685,Fracture suspected
+dataset/train/fractured/a73f2c9bdd35c515786ccb37e1317e7a.jpg,5006,fractured,0.9999588721730106,0.9993541240692139,0.999958872795105,Fracture suspected
+dataset/train/fractured/image2.jpeg,5024,fractured,0.9933707388117909,0.9829694628715515,0.9933707118034363,Fracture suspected
+dataset/train/fractured/image32.jpeg,5027,fractured,0.9990253420546651,0.9944511651992798,0.9998358488082886,Fracture suspected
+dataset/train/fractured/image7.jpeg,5030,fractured,0.9056969359517097,0.9056969285011292,0.9760783314704895,Fracture suspected
+dataset/train/fractured/IMG0002180.jpg,5046,fractured,0.9068823084235191,0.7368711233139038,0.9198852777481079,Fracture suspected
+dataset/train/fractured/IMG0002341.jpg,5048,fractured,0.9765998926013708,0.9274647831916809,0.9765998721122742,Fracture suspected
+dataset/train/fractured/IMG0002444.jpg,5071,fractured,0.22493648529052734,0.13084250688552856,0.30831193923950195,No fracture detected by the classifier
+dataset/train/fractured/IMG0002446.jpg,5073,fractured,0.08588242530822754,0.08588242530822754,0.1295614242553711,No fracture detected by the classifier
+dataset/train/fractured/IMG0002475.jpg,5078,fractured,0.9270976334810257,0.6195862293243408,0.9270976185798645,Fracture suspected
+dataset/train/fractured/IMG0002510.jpg,5082,fractured,0.7237105369567871,0.7201048135757446,0.8506438732147217,Fracture suspected
+dataset/train/fractured/IMG0002514.jpg,5084,fractured,0.9608136005699635,0.766889750957489,0.960813581943512,Fracture suspected
+dataset/train/fractured/IMG0002515.jpg,5085,fractured,0.8972344323992729,0.7916646599769592,0.9026862382888794,Fracture suspected
+dataset/train/fractured/IMG0003893.jpg,5087,fractured,0.6538649499416351,0.5021219253540039,0.7388585805892944,Fracture suspected
+dataset/train/fractured/leg-xray-showing-closed-spiral-260nw-1586443063.jpg,5090,fractured,0.9984317993512377,0.9951682090759277,0.9996106028556824,Fracture suspected
+dataset/train/fractured/tibial-stress-fracture1.jpg,5100,fractured,0.9551264755427837,0.9233417510986328,0.9580284357070923,Fracture suspected
+dataset/train/fractured/Transverse-fracture_Q640.jpg,5102,fractured,0.9345688000321388,0.542782187461853,0.9345688223838806,Fracture suspected
+dataset/train/not_fractured/66.jpg,9076,not_fractured,0.19422602653503418,0.12471157312393188,0.4517330527305603,No fracture detected by the classifier
+dataset/train/not_fractured/IMG0003783.jpg,9729,not_fractured,0.24493253231048584,0.19599127769470215,0.31628841161727905,No fracture detected by the classifier
+dataset/val/fractured/8-2010728x6.png,9855,fractured,0.9999713098259235,0.9998690485954285,0.999992847442627,Fracture suspected
+dataset/val/fractured/A-pathologic-fracture-through-the-tumour-mass-is-evident-Note-the-deviation-of-the.png,9976,fractured,0.8996001556515694,0.6119025945663452,0.9467343688011169,Fracture suspected
+dataset/val/fractured/ap20humerus20radiograph20metastases20fracture.jpg,9981,fractured,0.7638357132673264,0.7638357281684875,0.8830093741416931,Fracture suspected
+dataset/val/fractured/F2.large2.jpg,9993,fractured,0.973652807995677,0.9736527800559998,0.9943787455558777,Fracture suspected
+dataset/val/fractured/figure1.1572506115.jpg,9994,fractured,0.9560503363609314,0.9252293109893799,0.9792166948318481,Fracture suspected
+dataset/val/fractured/gr1.jpg,9999,fractured,0.9964522514492273,0.8944969177246094,0.9990691542625427,Fracture suspected
+dataset/val/fractured/image14.jpeg,10013,fractured,0.9244552850723267,0.8969692587852478,0.9503155946731567,Fracture suspected
+dataset/val/fractured/image22.jpeg,10015,fractured,0.9745033271610737,0.9619804620742798,0.9847015738487244,Fracture suspected
+dataset/val/fractured/image9.jpeg,10024,fractured,0.9788420610129833,0.9788420796394348,0.9964554905891418,Fracture suspected
+dataset/val/fractured/images20.jpg,10029,fractured,0.5672007501125336,0.537202000617981,0.6835131645202637,Fracture suspected
+dataset/val/fractured/images22.jpg,10030,fractured,0.5830238163471222,0.2741895914077759,0.5830237865447998,Inconclusive — predictions differ across views
+dataset/val/fractured/images3.jpg,10035,fractured,0.9342658519744873,0.8933120965957642,0.9612783193588257,Fracture suspected
+dataset/val/fractured/Pelvic_2.jpg,10080,fractured,0.9824641067534685,0.9759165644645691,0.9888333678245544,Fracture suspected
+dataset/val/fractured/radiographs-right-sided-pathologic-mid-shaft-humeral-fracture-Case29.jpg,10084,fractured,0.9994963174103759,0.9993447661399841,0.9999946355819702,Fracture suspected
+dataset/val/fractured/ray-showed-an-avulsion-fracture-at-the-base-of-DP_Q320.jpg,10085,fractured,0.9916552538052201,0.9902327060699463,0.9947386980056763,Fracture suspected
