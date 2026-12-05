@@ -152,14 +152,11 @@ def get_remaining_time(timer_seconds: int) -> float:
     return max(0.0, timer_seconds - elapsed)
 
 
-def record_answer(user_answer, confidence=None, review=None):
-    """Score the current question (user_answer is "Fractured", "Normal", "Not sure",
-    or None on timeout) and log it. Returns True if correct."""
+def record_answer(user_answer, confidence, seconds, review=None, ai_error=None):
+    """Log one answered question. user_answer is "Fractured", "Normal", "Not sure", or None
+    on timeout; seconds is the student's response time, measured when they submitted
+    (it never includes AI processing). Returns True if the answer is correct."""
     correct = user_answer in CLASS_MAP and CLASS_MAP[user_answer] == st.session_state.actual_class
-    seconds = round(time.time() - st.session_state.question_start_time, 1)
-
-    if correct:
-        st.session_state.score += 1
 
     detail = dict(
         difficulty=st.session_state.difficulty,
@@ -176,6 +173,8 @@ def record_answer(user_answer, confidence=None, review=None):
         detail["ai_correct"] = None if ai is None else ai == truth
         if user_answer in CLASS_MAP and ai is not None:
             detail["ai_agreed"] = (CLASS_MAP[user_answer] == "fractured") == ai
+    if ai_error:
+        detail["ai_error"] = ai_error
     log_event("quiz_answer", **detail)
     return correct
 
@@ -212,6 +211,9 @@ def get_locator():
 @st.cache_data(show_spinner=False, max_entries=64)
 def ai_review(image_path, model_version):
     """Everything the review screen shows about one quiz X-ray. Cached per image."""
+    delay = float(os.environ.get("XLEARN_TEST_AI_DELAY", "0") or 0)   # test hook, see run_ai
+    if delay:
+        time.sleep(delay)
     img = Image.open(image_path).convert("RGB")
     prob, cam, result, score_range = assess_views(model, img)
     locator = get_locator()
@@ -224,6 +226,25 @@ def ai_review(image_path, model_version):
     }
 
 
+def run_ai(image_path):
+    """ai_review() that never raises. Returns (review, None) or (None, short error text).
+
+    Test hooks (environment variables, unset in normal use):
+      XLEARN_TEST_AI_DELAY=8   add an 8-second delay whenever the AI actually runs
+      XLEARN_TEST_AI_FAIL=2    make the first 2 AI calls of this session fail
+    """
+    try:
+        fails = int(os.environ.get("XLEARN_TEST_AI_FAIL", "0") or 0)
+        if fails:
+            done = st.session_state.get("_test_ai_failures", 0)
+            if done < fails:
+                st.session_state._test_ai_failures = done + 1
+                raise RuntimeError("simulated AI failure (XLEARN_TEST_AI_FAIL)")
+        return ai_review(image_path, checkpoint.stat().st_mtime_ns), None
+    except Exception as e:                      # model, file or memory problem
+        return None, f"{type(e).__name__}: {e}"[:200]
+
+
 def ai_says_fracture(review):
     if review["result"].startswith("Fracture suspected"):
         return True
@@ -232,27 +253,37 @@ def ai_says_fracture(review):
     return None   # inconclusive
 
 
-def finish_question(user_answer, confidence):
-    """Score the answer (None = time ran out), run the AI on the image and open the review."""
+def finish_question(user_answer, confidence, seconds):
+    """End the current question. user_answer None means time ran out.
+
+    The answer is scored and saved BEFORE the AI runs, so a slow or failing AI can
+    never lose the answer or leave the quiz stuck; the review screen offers a retry."""
     if st.session_state.answer_submitted:
         return
-    st.session_state.answer_submitted = True
-    with st.spinner("Checking the X-ray with the AI..."):
-        review = ai_review(st.session_state.current_image, checkpoint.stat().st_mtime_ns)
-    correct = record_answer(user_answer, confidence, review)
+    correct = user_answer in CLASS_MAP and CLASS_MAP[user_answer] == st.session_state.actual_class
+    if correct:
+        st.session_state.score += 1
     st.session_state.review = {
         "image": st.session_state.current_image,
         "actual": st.session_state.actual_class,
         "answer": user_answer,
         "confidence": confidence,
         "correct": correct,
+        "seconds": seconds,
+        "ai_error": None,
     }
     st.session_state.history.append({
         "answer": user_answer or "Time ran out",
         "confidence": confidence,
         "correct": correct,
     })
+    st.session_state.answer_submitted = True
     st.session_state.quiz_phase = "review"
+
+    with st.spinner("Checking the X-ray with the AI..."):
+        review, error = run_ai(st.session_state.current_image)
+    st.session_state.review["ai_error"] = error
+    record_answer(user_answer, confidence, seconds, review=review, ai_error=error)
 
 
 def next_question(total_questions):
@@ -296,13 +327,15 @@ def timeout_watch(timer_seconds):
     if st.session_state.quiz_phase != "question" or st.session_state.answer_submitted:
         return
     if get_remaining_time(timer_seconds) <= 0:
-        finish_question(None, None)
+        finish_question(None, None, float(timer_seconds))
         st.rerun()                       # whole page: show the review
 
 
 def show_review(total_questions):
     r = st.session_state.review
-    review = ai_review(r["image"], checkpoint.stat().st_mtime_ns)
+    review = None
+    if not r["ai_error"]:
+        review, r["ai_error"] = run_ai(r["image"])
     actual = LABELS[r["actual"]]
 
     if r["answer"] is None:
@@ -323,34 +356,46 @@ def show_review(total_questions):
         unsafe_allow_html=True,
     )
 
-    ai = ai_says_fracture(review)
-    ai_text = {True: "Fracture suspected", False: "No fracture found",
-               None: "Inconclusive (its views disagreed)"}[ai]
-    agrees = ai is not None and ai == (r["actual"] == "fractured")
-    st.markdown(
-        f"**AI's opinion:** {ai_text} · fracture score {review['p_fracture']:.0%}"
-        + (" · matches the answer key" if agrees else " · differs from the answer key" if ai is not None else "")
-    )
+    if review is None:
+        st.warning(
+            "The AI couldn't analyse this X-ray, so its opinion and the highlighted areas "
+            "aren't available. Your answer is saved. You can try the AI again or carry on."
+        )
+        st.caption(f"Details: {r['ai_error']}")
+        if st.button("Try the AI again", key=f"retry_ai_{st.session_state.question_number}"):
+            with st.spinner("Checking the X-ray with the AI..."):
+                review, error = run_ai(r["image"])
+            r["ai_error"] = error
+            st.rerun()
+    else:
+        ai = ai_says_fracture(review)
+        ai_text = {True: "Fracture suspected", False: "No fracture found",
+                   None: "Inconclusive (its views disagreed)"}[ai]
+        agrees = ai is not None and ai == (r["actual"] == "fractured")
+        st.markdown(
+            f"**AI's opinion:** {ai_text} · fracture score {review['p_fracture']:.0%}"
+            + (" · matches the answer key" if agrees else " · differs from the answer key" if ai is not None else "")
+        )
 
-    choices = []
-    if review["outline"] is not None:
-        choices.append("Likely fracture area")
-    choices += ["Where the AI looked", "Original"]
-    show = st.radio("Show", choices, horizontal=True,
-                    key=f"review_view_{st.session_state.question_number}")
-    img = Image.open(r["image"]).convert("RGB")
-    picture = {"Likely fracture area": review["outline"],
-               "Where the AI looked": review["heat"],
-               "Original": img}[show]
-    st.image(picture, width=460)
-    captions = {
-        "Likely fracture area": "Orange outline: area a second AI model, trained on doctors' fracture outlines, marks as likely broken. It can be wrong.",
-        "Where the AI looked": "Warm colours: parts of the X-ray that pushed the AI towards 'fracture'.",
-        "Original": "The X-ray as shown in the question.",
-    }
-    st.caption(captions[show])
-    if review["outline"] is None and r["actual"] == "fractured":
-        st.caption("The outline model didn't mark an area on this one; it finds about 4 in 10 fractures.")
+        choices = []
+        if review["outline"] is not None:
+            choices.append("Likely fracture area")
+        choices += ["Where the AI looked", "Original"]
+        show = st.radio("Show", choices, horizontal=True,
+                        key=f"review_view_{st.session_state.question_number}")
+        img = Image.open(r["image"]).convert("RGB")
+        picture = {"Likely fracture area": review["outline"],
+                   "Where the AI looked": review["heat"],
+                   "Original": img}[show]
+        st.image(picture, width=460)
+        captions = {
+            "Likely fracture area": "Orange outline: area a second AI model, trained on doctors' fracture outlines, marks as likely broken. It can be wrong.",
+            "Where the AI looked": "Warm colours: parts of the X-ray that pushed the AI towards 'fracture'.",
+            "Original": "The X-ray as shown in the question.",
+        }
+        st.caption(captions[show])
+        if review["outline"] is None and r["actual"] == "fractured":
+            st.caption("The outline model didn't mark an area on this one; it finds about 4 in 10 fractures.")
 
     st.info(LOOK_FOR[r["actual"]])
 
@@ -871,7 +916,8 @@ elif st.session_state.page == "quiz_mode":
                 use_container_width=True,
                 disabled=user_answer is None or st.session_state.answer_submitted,
             ):
-                finish_question(user_answer, confidence)
+                seconds = round(time.time() - st.session_state.question_start_time, 1)
+                finish_question(user_answer, confidence, seconds)
                 st.rerun()
 
         # ================= REVIEW =================
