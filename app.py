@@ -6,6 +6,7 @@ from PIL import Image
 import random
 import os
 import time
+import math
 
 from gradcam import assess_views, overlay_heatmap, fracture_probability
 from localization import WEIGHTS as locator_path, locate
@@ -73,6 +74,9 @@ DEFAULTS = {
     "answer_submitted":    False,       # Blocks duplicate submits
     "difficulty":          "EASY",      # Persisted across reruns
     "used_images":         [],          # Avoid repeating images
+    "quiz_phase":          "question",  # "question" | "review"
+    "review":              None,        # What the review screen shows
+    "history":             [],          # One entry per answered question
 }
 
 for key, val in DEFAULTS.items():
@@ -116,6 +120,8 @@ def load_next_question():
     st.session_state.actual_class        = cls
     st.session_state.question_start_time = time.time()
     st.session_state.answer_submitted    = False
+    st.session_state.quiz_phase          = "question"
+    st.session_state.review              = None
 
     st.session_state.used_images.append(name)
     if len(st.session_state.used_images) > 10:
@@ -133,6 +139,9 @@ def reset_quiz():
     st.session_state.question_start_time = None
     st.session_state.answer_submitted = False
     st.session_state.used_images      = []
+    st.session_state.quiz_phase       = "question"
+    st.session_state.review           = None
+    st.session_state.history          = []
 
 
 def get_remaining_time(timer_seconds: int) -> float:
@@ -143,24 +152,212 @@ def get_remaining_time(timer_seconds: int) -> float:
     return max(0.0, timer_seconds - elapsed)
 
 
-def record_answer(user_answer):
-    """Score the current question (user_answer is "Fractured"/"Normal", or None
-    on timeout) and log it. Returns True if correct."""
-    correct = user_answer is not None and CLASS_MAP[user_answer] == st.session_state.actual_class
+def record_answer(user_answer, confidence=None, review=None):
+    """Score the current question (user_answer is "Fractured", "Normal", "Not sure",
+    or None on timeout) and log it. Returns True if correct."""
+    correct = user_answer in CLASS_MAP and CLASS_MAP[user_answer] == st.session_state.actual_class
     seconds = round(time.time() - st.session_state.question_start_time, 1)
 
     if correct:
         st.session_state.score += 1
 
-    log_event(
-        "quiz_answer",
+    detail = dict(
         difficulty=st.session_state.difficulty,
         question=st.session_state.question_number,
         answered=user_answer is not None,
+        not_sure=user_answer == "Not sure",
+        confidence=confidence,
         correct=correct,
         seconds=seconds,
     )
+    if review is not None:
+        ai = ai_says_fracture(review)
+        truth = st.session_state.actual_class == "fractured"
+        detail["ai_correct"] = None if ai is None else ai == truth
+        if user_answer in CLASS_MAP and ai is not None:
+            detail["ai_agreed"] = (CLASS_MAP[user_answer] == "fractured") == ai
+    log_event("quiz_answer", **detail)
     return correct
+
+
+# =========================================
+# QUIZ: TIMER, AI REVIEW AND FEEDBACK SCREEN
+# =========================================
+
+ANSWER_OPTIONS = ["Fractured", "Normal", "Not sure"]
+CONFIDENCE_LABELS = {1: "1 · Guessing", 2: "2", 3: "3 · Fairly sure", 4: "4", 5: "5 · Certain"}
+
+LOOK_FOR = {
+    "fractured": (
+        "**What to look for:** follow the outer edge of each bone. A fracture shows up as a "
+        "break or step in that edge, a dark line running across the bone, or a bone that is "
+        "bent or out of line. Small bones near the wrist and ankle hide fractures easily, so "
+        "check them one by one."
+    ),
+    "not_fractured": (
+        "**Why it's normal:** the outer edge of every bone is smooth and unbroken, there is no "
+        "dark line crossing a bone, and the joints line up. Growth plates in young patients "
+        "and overlapping bones can look like breaks; compare both sides of the joint."
+    ),
+}
+
+
+def get_locator():
+    """Fracture-outline model (cached). None if the checkpoint is missing."""
+    if not locator_path.exists():
+        return None
+    return load_fracture_model(locator_path, locator_path.stat().st_mtime_ns)
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def ai_review(image_path, model_version):
+    """Everything the review screen shows about one quiz X-ray. Cached per image."""
+    img = Image.open(image_path).convert("RGB")
+    prob, cam, result, score_range = assess_views(model, img)
+    locator = get_locator()
+    return {
+        "p_fracture": fracture_probability(prob),
+        "result": result,
+        "range": score_range,
+        "heat": overlay_heatmap(img, cam, 0.8),
+        "outline": locate(locator, img) if locator is not None else None,
+    }
+
+
+def ai_says_fracture(review):
+    if review["result"].startswith("Fracture suspected"):
+        return True
+    if review["result"].startswith("No fracture"):
+        return False
+    return None   # inconclusive
+
+
+def finish_question(user_answer, confidence):
+    """Score the answer (None = time ran out), run the AI on the image and open the review."""
+    if st.session_state.answer_submitted:
+        return
+    st.session_state.answer_submitted = True
+    with st.spinner("Checking the X-ray with the AI..."):
+        review = ai_review(st.session_state.current_image, checkpoint.stat().st_mtime_ns)
+    correct = record_answer(user_answer, confidence, review)
+    st.session_state.review = {
+        "image": st.session_state.current_image,
+        "actual": st.session_state.actual_class,
+        "answer": user_answer,
+        "confidence": confidence,
+        "correct": correct,
+    }
+    st.session_state.history.append({
+        "answer": user_answer or "Time ran out",
+        "confidence": confidence,
+        "correct": correct,
+    })
+    st.session_state.quiz_phase = "review"
+
+
+def next_question(total_questions):
+    if st.session_state.question_number < total_questions:
+        st.session_state.question_number += 1
+        load_next_question()
+    else:
+        st.session_state.quiz_finished = True
+        log_event("quiz_complete", difficulty=st.session_state.difficulty,
+                  score=st.session_state.score, total=total_questions)
+
+
+def timer_display(timer_seconds):
+    """Countdown drawn by the browser itself, so it ticks smoothly every second no matter
+    how busy the server is. The deadline is fixed per question, so the box isn't reset
+    when the page refreshes (for example when an answer is picked)."""
+    deadline_ms = int((st.session_state.question_start_time + timer_seconds) * 1000)
+    st.components.v1.html(f"""
+    <div id="t" style="background:#17181a;padding:10px 0;border-radius:20px;text-align:center;
+         font-family:-apple-system,Segoe UI,sans-serif;
+         box-shadow:inset 5px 5px 10px #0f0f11,inset -5px -5px 10px #1f2123;">
+      <div style="font-size:10px;color:#a3a5aa;letter-spacing:1px">TIME</div>
+      <div id="v" style="font-size:26px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums;color:#c49d6c">{timer_seconds}</div>
+    </div>
+    <script>
+      const end = {deadline_ms}, v = document.getElementById("v");
+      function tick() {{
+        const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+        v.textContent = left;
+        v.style.color = left > 5 ? "#c49d6c" : "#e0605a";
+        if (left > 0) setTimeout(tick, 200);
+      }}
+      tick();
+    </script>""", height=78)
+
+
+@st.fragment(run_every=1)
+def timeout_watch(timer_seconds):
+    """Runs on its own every second (without reloading the page) and ends the question
+    when time is up. Renders nothing."""
+    if st.session_state.quiz_phase != "question" or st.session_state.answer_submitted:
+        return
+    if get_remaining_time(timer_seconds) <= 0:
+        finish_question(None, None)
+        st.rerun()                       # whole page: show the review
+
+
+def show_review(total_questions):
+    r = st.session_state.review
+    review = ai_review(r["image"], checkpoint.stat().st_mtime_ns)
+    actual = LABELS[r["actual"]]
+
+    if r["answer"] is None:
+        verdict, cls = "Time's up", "verdict-miss"
+    elif r["answer"] == "Not sure":
+        verdict, cls = "You weren't sure, and that's fine", "verdict-unsure"
+    elif r["correct"]:
+        verdict, cls = "Correct", "verdict-right"
+    else:
+        verdict, cls = "Not quite", "verdict-miss"
+
+    yours = r["answer"] or "no answer"
+    if r["confidence"]:
+        yours += f" (sure: {r['confidence']}/5)"
+    st.markdown(
+        f"<div class='verdict {cls}'><div class='verdict-title'>{verdict}</div>"
+        f"<div>Correct answer: <b>{actual}</b> · Your answer: {yours}</div></div>",
+        unsafe_allow_html=True,
+    )
+
+    ai = ai_says_fracture(review)
+    ai_text = {True: "Fracture suspected", False: "No fracture found",
+               None: "Inconclusive (its views disagreed)"}[ai]
+    agrees = ai is not None and ai == (r["actual"] == "fractured")
+    st.markdown(
+        f"**AI's opinion:** {ai_text} · fracture score {review['p_fracture']:.0%}"
+        + (" · matches the answer key" if agrees else " · differs from the answer key" if ai is not None else "")
+    )
+
+    choices = []
+    if review["outline"] is not None:
+        choices.append("Likely fracture area")
+    choices += ["Where the AI looked", "Original"]
+    show = st.radio("Show", choices, horizontal=True,
+                    key=f"review_view_{st.session_state.question_number}")
+    img = Image.open(r["image"]).convert("RGB")
+    picture = {"Likely fracture area": review["outline"],
+               "Where the AI looked": review["heat"],
+               "Original": img}[show]
+    st.image(picture, width=460)
+    captions = {
+        "Likely fracture area": "Orange outline: area a second AI model, trained on doctors' fracture outlines, marks as likely broken. It can be wrong.",
+        "Where the AI looked": "Warm colours: parts of the X-ray that pushed the AI towards 'fracture'.",
+        "Original": "The X-ray as shown in the question.",
+    }
+    st.caption(captions[show])
+    if review["outline"] is None and r["actual"] == "fractured":
+        st.caption("The outline model didn't mark an area on this one; it finds about 4 in 10 fractures.")
+
+    st.info(LOOK_FOR[r["actual"]])
+
+    last = st.session_state.question_number >= total_questions
+    if st.button("See my results" if last else "Next question", use_container_width=True):
+        next_question(total_questions)
+        st.rerun()
 
 # =========================================
 # CUSTOM CSS - NEUMORPHIC DARK & GOLD
@@ -357,6 +554,41 @@ div[role="radiogroup"] {
     color: #7b7d82 !important;
     font-weight: 400;
 }
+
+/* ---------- READABLE TEXT ON THE DARK THEME ---------- */
+[data-testid="stWidgetLabel"] p, [data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li, div[role="radiogroup"] label p {
+    color: #d9d6d0 !important;
+}
+[data-testid="stCaptionContainer"], [data-testid="stCaptionContainer"] p,
+[data-testid="stImageCaption"] { color: #a3a5aa !important; }
+.stApp h3, .stApp h4 { color: #e6e3dd !important; }
+
+.subtitle { color: #b3b4b8 !important; }
+.feature-text { color: #a3a5aa !important; }
+.disclaimer {
+    text-align: center; font-size: 13px; color: #a3a5aa; margin-top: -30px; margin-bottom: 30px;
+}
+.steps { display: flex; gap: 12px; margin-bottom: 30px; }
+.step { flex: 1; background: #1c1d20; border-radius: 14px; padding: 14px 12px; font-size: 13px; color: #c9c7c2; line-height: 1.45; }
+.step b { color: #c49d6c; display: block; margin-bottom: 4px; }
+@media (max-width: 700px) { .steps, .feature-wrapper { flex-direction: column; } }
+
+/* ---------- QUIZ: TIMER, VERDICT, HELP ---------- */
+.question-title { color: #d9d6d0 !important; font-weight: 400; }
+.timer-box {
+    background: #17181a; padding: 10px 0; border-radius: 20px; text-align: center;
+    box-shadow: inset 5px 5px 10px #0f0f11, inset -5px -5px 10px #1f2123;
+}
+.timer-label { font-size: 10px; color: #a3a5aa; letter-spacing: 1px; }
+.timer-value { font-size: 26px; font-weight: 600; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.verdict { border-radius: 16px; padding: 14px 18px; margin: 4px 0 16px; color: #e6e3dd; }
+.verdict-title { font-size: 22px; font-weight: 600; margin-bottom: 2px; }
+.verdict-right  { background: #1e3325; border-left: 5px solid #5fbf7a; }
+.verdict-miss   { background: #3a2222; border-left: 5px solid #e0605a; }
+.verdict-unsure { background: #33301e; border-left: 5px solid #d8b24a; }
+.how-it-works { background: #1c1d20; border-radius: 14px; padding: 14px 16px; color: #c9c7c2; font-size: 14px; line-height: 1.6; }
+.how-it-works b { color: #c49d6c; }
 </style>
 """, unsafe_allow_html=True)
 
@@ -369,11 +601,14 @@ if st.session_state.page == "home":
 
     st.markdown('<div class="main-title">X-Learn AI</div>', unsafe_allow_html=True)
     st.markdown(
-        '<div class="subtitle">Focussing on the power of clinical diagnosis.</div>',
+        '<div class="subtitle">Learn to read fracture X-rays, with an AI that shows its reasoning.</div>',
         unsafe_allow_html=True,
     )
 
-    st.write("") 
+    st.markdown(
+        '<div class="disclaimer">A learning tool for medical students and junior doctors. Not for diagnosis.</div>',
+        unsafe_allow_html=True,
+    )
 
     col1, col2 = st.columns(2)
 
@@ -399,18 +634,18 @@ if st.session_state.page == "home":
     <div class="feature-wrapper">
         <div class="feature-card">
             <div class="feature-icon"></div>
-            <div class="feature-title">Rapid Analysis</div>
-            <div class="feature-text">Get instant AI-driven diagnostic insights within seconds to aid your clinical workflow.</div>
+            <div class="feature-title">Doubt Solver</div>
+            <div class="feature-text">Upload an X-ray you're unsure about. See the AI's opinion, where it looked, and the likely fracture area.</div>
         </div>
         <div class="feature-card">
             <div class="feature-icon"></div>
-            <div class="feature-title">Fracture Classification</div>
-            <div class="feature-text">Compare the model’s fracture score with the regions highlighted on the X-ray.</div>
+            <div class="feature-title">Honest about doubt</div>
+            <div class="feature-text">The AI checks six rotated and flipped copies of each X-ray and says "inconclusive" when they disagree.</div>
         </div>
         <div class="feature-card">
             <div class="feature-icon"></div>
-            <div class="feature-title">Interactive Training</div>
-            <div class="feature-text">Test your own diagnostic skills against the AI in timed, gamified training modules.</div>
+            <div class="feature-title">Learn from every answer</div>
+            <div class="feature-text">Timed quizzes on real X-rays. After each answer, see the right answer, the fracture area and what to look for.</div>
         </div>
     </div>
     """, unsafe_allow_html=True)
@@ -445,10 +680,10 @@ elif st.session_state.page == "doubt_solver":
         st.rerun()
 
     st.markdown("---")
-    st.write("Upload radiograph to analyze structure.")
+    st.write("Upload an X-ray you want a second opinion on. The AI shows its answer and where it looked.")
 
     uploaded_file = st.file_uploader(
-        "Select File", type=["jpg", "jpeg", "png"]
+        "X-ray image (JPG or PNG)", type=["jpg", "jpeg", "png"]
     )
 
     if uploaded_file is not None:
@@ -473,14 +708,14 @@ elif st.session_state.page == "doubt_solver":
         prob = st.session_state.ds_prob
         cam  = st.session_state.ds_cam
 
-        view = st.radio("Overlay", ["Original", "Suspected fracture (experimental)", "Classifier Grad-CAM"], horizontal=True)
+        view = st.radio("Show", ["Original", "Likely fracture area (experimental)", "Where the AI looked"], horizontal=True)
         if view == "Original":
             st.image(img, caption="Original upload", use_container_width=True)
-        elif view == "Classifier Grad-CAM":
+        elif view == "Where the AI looked":
             strength = st.slider("Heatmap intensity", 0.3, 1.0, 0.8, 0.05)
             c1, c2 = st.columns(2)
             c1.image(img, caption="Original", use_container_width=True)
-            c2.image(overlay_heatmap(img, cam, strength), caption="Regions contributing to the classifier score", use_container_width=True)
+            c2.image(overlay_heatmap(img, cam, strength), caption="Warm colours pushed the AI towards 'fracture'", use_container_width=True)
         elif locator_path.exists():
             locator_version = locator_path.stat().st_mtime_ns
             locator = load_fracture_model(locator_path, locator_version)
@@ -495,7 +730,7 @@ elif st.session_state.page == "doubt_solver":
             else:
                 c1, c2 = st.columns(2)
                 c1.image(img, caption="Original", use_container_width=True)
-                c2.image(overlay, caption="Predicted fracture region", use_container_width=True)
+                c2.image(overlay, caption="Orange outline: likely fracture area", use_container_width=True)
             st.caption("An independent model trained on expert fracture outlines generates this overlay. It can miss breaks or mark healthy areas.")
         else:
             st.image(img, caption="Original", use_container_width=True)
@@ -505,12 +740,13 @@ elif st.session_state.page == "doubt_solver":
 
         st.subheader(st.session_state.ds_result)
         low, high = st.session_state.ds_range
-        st.write(f"Original fracture score {fracture_probability(prob):.1%} · Range across six views {low:.1%}–{high:.1%}")
-        if view == "Classifier Grad-CAM":
+        st.write(f"Fracture score: **{fracture_probability(prob):.0%}** · across 6 rotated and flipped copies: {low:.0%}–{high:.0%}")
+        st.caption("If the copies disagree (some above 50%, some below), the result is shown as inconclusive.")
+        if view == "Where the AI looked":
             st.caption(HEATMAP_NOTE)
         else:
-            st.caption("Educational use only. The score comes from the whole-image classifier.")
-        if st.checkbox("Show cleaned model input"):
+            st.caption("Learning tool, not for diagnosis. The score comes from the whole-image model.")
+        if st.checkbox("Show what the AI actually sees (labels removed, 128 × 128)"):
             st.image(pixels(img)[:, :, 0], caption="128 × 128 grayscale image used for prediction", width=256)
 
     st.markdown("---")
@@ -540,15 +776,16 @@ elif st.session_state.page == "quiz_mode":
 
     st.markdown("---")
 
-    # ---- Difficulty selector (only when quiz is NOT running) ----
+    # ---- Set-up screen (quiz not running) ----
     if not st.session_state.quiz_started:
 
         difficulty = st.selectbox(
-            "Select Parameters",
+            "Difficulty",
             list(DIFFICULTY_SETTINGS.keys()),
             index=list(DIFFICULTY_SETTINGS.keys()).index(
                 st.session_state.difficulty
             ),
+            format_func=str.title,
         )
         st.session_state.difficulty = difficulty
 
@@ -556,10 +793,20 @@ elif st.session_state.page == "quiz_mode":
         total_questions = settings["total_questions"]
         timer_seconds   = settings["timer"]
 
-        st.write(f"Mode: **{difficulty}** | Subjects: **{total_questions}** | Time: **{timer_seconds}s**")
+        st.write(f"**{total_questions} questions** · **{timer_seconds} seconds** each")
+        st.markdown(
+            "<div class='how-it-works'>"
+            "<b>How it works</b><br>"
+            "1. Look at the X-ray and decide: fractured, normal, or not sure.<br>"
+            "2. Say how sure you are.<br>"
+            "3. After each answer you see the correct answer, where the AI looked, "
+            "the likely fracture area and what to look for next time."
+            "</div>",
+            unsafe_allow_html=True,
+        )
 
         st.markdown("<br>", unsafe_allow_html=True)
-        if st.button("Initialize Sequence", use_container_width=True):
+        if st.button("Start quiz", use_container_width=True):
             reset_quiz()
             st.session_state.quiz_started  = True
             st.session_state.difficulty    = difficulty
@@ -574,132 +821,62 @@ elif st.session_state.page == "quiz_mode":
         total_questions = settings["total_questions"]
         timer_seconds   = settings["timer"]
 
-        remaining = get_remaining_time(timer_seconds)
-
-        # ---- Auto-advance on timeout ----
-        if remaining <= 0 and not st.session_state.answer_submitted:
-            st.session_state.answer_submitted = True       # No score added (timeout)
-            record_answer(None)                            # logged
-
-            if st.session_state.question_number < total_questions:
-                st.session_state.question_number += 1
-                load_next_question()
-            else:
-                st.session_state.quiz_finished = True
-                log_event("quiz_complete", difficulty=st.session_state.difficulty,
-                          score=st.session_state.score, total=total_questions)
-
-            st.rerun()
-
-        # ---- Score badge ----
         st.markdown(
             f'<div class="score-badge">Score: {st.session_state.score} / {total_questions}</div>',
             unsafe_allow_html=True,
         )
 
-        # ---- Question + Timer Row ----
-        col_q, col_timer = st.columns([5,2])
+        # ================= QUESTION =================
+        if st.session_state.quiz_phase == "question":
 
-        with col_q:
-            st.markdown(
-                f"<h3 style='color:#7b7d82; font-weight:400;'>Question {st.session_state.question_number} of {total_questions}</h3>",
-                unsafe_allow_html=True
-            )
+            col_q, col_timer = st.columns([5, 2])
+            with col_q:
+                st.markdown(
+                    f"<h3 class='question-title'>Question {st.session_state.question_number} of {total_questions}</h3>",
+                    unsafe_allow_html=True,
+                )
+            with col_timer:
+                timer_display(timer_seconds)
+            timeout_watch(timer_seconds)
 
-        with col_timer:
-            secs_int = int(remaining)
-            flash_color = "#c49d6c" if secs_int > 3 else "#7b7d82"
-            
-            # Neumorphic inset timer panel
-            timer_html = f"""
-            <div style="
-                background: #17181a;
-                padding: 12px 0px;
-                border-radius: 20px;
-                text-align: center;
-                width: 100%;
-                box-shadow: inset 5px 5px 10px #0f0f11, inset -5px -5px 10px #1f2123;
-            ">
-                <div style="
-                    font-size: 10px;
-                    color: #7b7d82;
-                    margin-bottom: 2px;
-                    letter-spacing: 1px;
-                ">
-                    TIME
-                </div>
-                <div style="
-                    font-size: 24px;
-                    font-weight: 500;
-                    color: {flash_color};
-                    line-height: 1;
-                ">
-                    {secs_int}
-                </div>
-            </div>
-            """
-            st.components.v1.html(timer_html, height=80)
-
-        # ---- Quiz Image ----
-        try:
-            quiz_img = Image.open(
-                st.session_state.current_image
-            ).convert("RGB")
-        except (FileNotFoundError, OSError) as e:
-            st.error(f"System Error: {e}")
-            load_next_question()
-            st.rerun()
-
-        st.write("")
-        st.image(
-            quiz_img,
-            width=300
-        )
-
-        # ---- Answer radio ----
-        user_answer = st.radio(
-            "Classification",
-            ["Fractured", "Normal"],
-            key=f"answer_q{st.session_state.question_number}",
-        )
-
-        st.markdown("<br>", unsafe_allow_html=True)
-        
-        # ---- Submit button ----
-        submit_disabled = st.session_state.answer_submitted
-
-        if st.button(
-            "Submit Selection",
-            use_container_width=True,
-            disabled=submit_disabled,
-        ):
-            if not st.session_state.answer_submitted:
-                st.session_state.answer_submitted = True
-
-                correct = record_answer(user_answer)
-
-                if correct:
-                    st.toast("Result: Correct")
-                else:
-                    actual_label = LABELS[st.session_state.actual_class]
-                    st.toast(f"Result: Incorrect. Expected: {actual_label}")
-
-                time.sleep(1.0)     # Brief pause so toast is visible
-
-                if st.session_state.question_number < total_questions:
-                    st.session_state.question_number += 1
-                    load_next_question()
-                else:
-                    st.session_state.quiz_finished = True
-                    log_event("quiz_complete", difficulty=st.session_state.difficulty,
-                              score=st.session_state.score, total=total_questions)
-
+            try:
+                quiz_img = Image.open(st.session_state.current_image).convert("RGB")
+            except (FileNotFoundError, OSError) as e:
+                st.error(f"Could not open this X-ray: {e}")
+                load_next_question()
                 st.rerun()
 
-        # ---- Tick the timer every second ----
-        if not st.session_state.answer_submitted and remaining > 0:
-            time.sleep(1)
-            st.rerun()
+            st.image(quiz_img, width=380)
+
+            user_answer = st.radio(
+                "Is there a fracture in this X-ray?",
+                ANSWER_OPTIONS,
+                index=None,
+                horizontal=True,
+                key=f"answer_q{st.session_state.question_number}",
+            )
+            confidence = None
+            if user_answer in ("Fractured", "Normal"):
+                confidence = st.select_slider(
+                    "How sure are you?",
+                    options=[1, 2, 3, 4, 5],
+                    value=3,
+                    format_func=lambda v: CONFIDENCE_LABELS[v],
+                    key=f"conf_q{st.session_state.question_number}",
+                )
+
+            st.markdown("<br>", unsafe_allow_html=True)
+            if st.button(
+                "Check answer",
+                use_container_width=True,
+                disabled=user_answer is None or st.session_state.answer_submitted,
+            ):
+                finish_question(user_answer, confidence)
+                st.rerun()
+
+        # ================= REVIEW =================
+        else:
+            show_review(total_questions)
 
     # ---- Quiz finished ----
     elif st.session_state.quiz_finished:
@@ -710,24 +887,41 @@ elif st.session_state.page == "quiz_mode":
         pct             = score / total_questions if total_questions else 0
 
         if pct == 1.0:
-            grade = "Flawless"
-        elif pct >= 0.67:
-            grade = "Acceptable"
-        elif pct >= 0.34:
-            grade = "Suboptimal"
+            grade = "Excellent"
+        elif pct >= 0.6:
+            grade = "Good"
+        elif pct >= 0.4:
+            grade = "Getting there"
         else:
-            grade = "Requires Review"
+            grade = "Keep practising"
 
         st.markdown(
             f"""
             <div class="final-card">
                 <div class="final-score-number">{score}</div>
-                <div class="final-score-label">Out of {total_questions}</div>
+                <div class="final-score-label">correct out of {total_questions}</div>
                 <div class="final-grade">{grade}</div>
             </div>
             """,
             unsafe_allow_html=True,
         )
+
+        history = st.session_state.history
+        sure = [h for h in history if h["confidence"] and h["confidence"] >= 4]
+        unsure = [h for h in history if h["answer"] == "Not sure"]
+        lines = []
+        if sure:
+            right = sum(h["correct"] for h in sure)
+            lines.append(f"When you felt sure (4–5), you were right **{right} of {len(sure)}** times.")
+        if unsure:
+            lines.append(f"You chose **Not sure** {len(unsure)} time(s). Those cases are good ones to revise.")
+        missed = [h for h in history if not h["correct"] and h["answer"] != "Not sure"]
+        if missed:
+            lines.append(f"You got **{len(missed)}** wrong. The 'What to look for' tips on those questions are worth a second read.")
+        if lines:
+            st.markdown("#### Your round in numbers")
+            for line in lines:
+                st.markdown(f"- {line}")
 
         st.markdown("---")
         feedback_form()
@@ -736,13 +930,12 @@ elif st.session_state.page == "quiz_mode":
         col_restart, col_home = st.columns(2)
 
         with col_restart:
-            if st.button("Restart", use_container_width=True):
+            if st.button("Play again", use_container_width=True):
                 reset_quiz()
-                st.session_state.difficulty = st.session_state.get("difficulty", "EASY")
                 st.rerun()
 
         with col_home:
-            if st.button("End Session", use_container_width=True):
+            if st.button("Back to home", use_container_width=True):
                 reset_quiz()
                 st.session_state.page = "home"
                 st.rerun()
